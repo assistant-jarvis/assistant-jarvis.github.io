@@ -1,0 +1,62 @@
+name: Publier Jarvis
+# Reconstruit le site public chaque heure à partir de l'archive publique Jarvis.
+# Aucune clé ni donnée privée : l'archive lue est déjà publique.
+on:
+  push:
+    branches: [main]
+    paths: ['outils/**', '.github/workflows/**']
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  construire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer l'archive publique
+        run: |
+          set -e
+          if curl -fsS --retry 2 --max-time 90 -o archive.json "$JARVIS_SOURCE"; then
+            echo "Archive en ligne récupérée."
+          else
+            echo "::warning::Archive en ligne indisponible ; reprise de la dernière version publiée."
+            curl -fsS --max-time 90 -o archive.json https://assistant-jarvis.github.io/api/bootstrap.json
+          fi
+        env:
+          JARVIS_SOURCE: https://jarvis-centre-veille.foggyhouse2.chatgpt.site/api/bootstrap
+      - name: Construire le site statique
+        run: JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site | tee rapport.json
+      - name: Contrôler le résultat
+        run: |
+          node -e "const b=require('./site/api/bootstrap.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!Array.isArray(b.editions)||!b.editions.length)throw Error('Archive trop petite ou illisible : publication annulée');console.log('Corpus',b.corpus.length,'éditions',b.editions.length,'dernière',b.editions[0].date)"
+      - name: Mettre à jour l'état publié
+        run: |
+          node -e "const b=require('./site/api/bootstrap.json');require('fs').writeFileSync('etat.json',JSON.stringify({derniereEdition:b.editions[0].date,editions:b.editions.length,corpus:b.corpus.length,derniereJournee:[...new Set(b.corpus.map(x=>x.date))].sort().pop()},null,1)+'\n')"
+          if ! git diff --quiet -- etat.json 2>/dev/null || [ -z "$(git ls-files etat.json)" ]; then
+            git config user.name "Jarvis"
+            git config user.email "mail.jarvis.assistant@gmail.com"
+            git add etat.json && git commit -m "État publié : $(date -u +%F)" && git push
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deployer:
+    needs: construire
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@v4
