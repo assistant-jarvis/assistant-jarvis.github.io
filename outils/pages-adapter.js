@@ -11,6 +11,8 @@
   let qualifs=null;
   const chargerQualifs=()=>qualifs||(qualifs=native('/api/qualification.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{const m=new Map();for(const q of (d&&d.items)||[])if(q&&q.url)m.set(urlCle(q.url),q);return m;}).catch(()=>new Map()));
   const enrichir=async d=>{const m=await chargerQualifs();if(!m.size)return d;for(const e of d.corpus||[]){const q=m.get(urlCle(e.url));if(!q)continue;e.qualification={v:q.v||1,pertinent:q.pertinent,cellules:q.cellules,stade:q.stade,typeSource:q.typeSource,evenement:q.evenement,resume:q.resume,motif:q.motif,preuveDate:q.preuveDate,modele:q.modele};if(!e.factDate&&q.dateFait)e.factDate=q.dateFait;}return d;};
+  // Santé des flux (mesure quotidienne de Google Jarvis) : remplace la liste figée du 26 novembre.
+  const appliquerSante=async d=>{try{const r=await native('/api/sources-sante.json',{cache:'no-cache'});if(!r.ok)return d;const s=await r.json();if(!s||!Array.isArray(s.flux)||!s.flux.length)return d;d.sources=s.flux.map((x,i)=>({id:'flux-'+i,name:x.nom,url:x.url,zones:[x.zone],type:'Flux éditeur',active:!/mort|panne/.test(x.statut),sante:x}));d.sourcesSante={at:s.at,jour:s.jour,total:s.total,compte:s.compte||{}};}catch(_){}return d;};
   const reponse=(obj,status=200)=>Promise.resolve(new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json; charset=utf-8'}}));
   const lireSession=()=>{try{const s=JSON.parse(localStorage.getItem(STOCKAGE)||'null');return s&&/^[a-f0-9]{32}$/.test(s.id)&&/^[a-f0-9]{64}$/.test(s.cle)&&s.exp>Date.now()?s:null;}catch(_){return null;}};
   const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);}catch(_){}};
@@ -86,7 +88,7 @@
     const method=String(init.method||(input&&input.method)||'GET').toUpperCase();
     if(method==='GET'&&u.pathname==='/api/qa-status'&&lireSession())return reponse({available:true,mode:'cloud',owner:true});
     if(method==='GET'&&u.pathname==='/api/bootstrap')return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'}).then(async r=>{
-      if(!r.ok)return r;const d=await enrichir(await r.json());d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
+      if(!r.ok)return r;const d=await appliquerSante(await enrichir(await r.json()));d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
       return new Response(JSON.stringify(d),{status:200,headers:{'content-type':'application/json; charset=utf-8'}});});
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);
