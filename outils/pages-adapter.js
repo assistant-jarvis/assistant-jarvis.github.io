@@ -7,6 +7,10 @@
   const GAS='https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec';
   const STOCKAGE='jarvis-proprietaire-v1';
   const STATIC={'/api/bootstrap':'/api/bootstrap.json','/api/reports':'/api/reports.json','/api/qa-status':'/api/qa-status.json'};
+  const urlCle=u=>String(u||'').replace(/#.*$/,'').replace(/\/$/,'');
+  let qualifs=null;
+  const chargerQualifs=()=>qualifs||(qualifs=native('/api/qualification.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{const m=new Map();for(const q of (d&&d.items)||[])if(q&&q.url)m.set(urlCle(q.url),q);return m;}).catch(()=>new Map()));
+  const enrichir=async d=>{const m=await chargerQualifs();if(!m.size)return d;for(const e of d.corpus||[]){const q=m.get(urlCle(e.url));if(!q)continue;e.qualification={pertinent:q.pertinent,cellules:q.cellules,stade:q.stade,typeSource:q.typeSource,evenement:q.evenement,resume:q.resume,motif:q.motif,preuveDate:q.preuveDate,modele:q.modele};if(!e.factDate&&q.dateFait)e.factDate=q.dateFait;}return d;};
   const reponse=(obj,status=200)=>Promise.resolve(new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json; charset=utf-8'}}));
   const lireSession=()=>{try{const s=JSON.parse(localStorage.getItem(STOCKAGE)||'null');return s&&/^[a-f0-9]{32}$/.test(s.id)&&/^[a-f0-9]{64}$/.test(s.cle)&&s.exp>Date.now()?s:null;}catch(_){return null;}};
   const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);}catch(_){}};
@@ -59,7 +63,7 @@
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
   let moteur=null,archive=null;
   const chargerMoteur=()=>moteur||(moteur=import('/proprietaire.js').then(m=>m.default));
-  const chargerArchive=()=>archive||(archive=native('/api/bootstrap.json',{cache:'no-cache'}).then(r=>r.json()));
+  const chargerArchive=()=>archive||(archive=native('/api/bootstrap.json',{cache:'no-cache'}).then(r=>r.json()).then(enrichir));
   const memoire=new Map();
   const BUCKET={async get(k){return memoire.has(k)?{etag:'m',text:async()=>memoire.get(k),json:async()=>JSON.parse(memoire.get(k))}:null},async head(k){return this.get(k)},async put(k,v){memoire.set(k,String(v));return {etag:'m'}},async list({prefix}){return {objects:[...memoire.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}},async delete(k){memoire.delete(k)}};
   async function poserQuestion(corps){
@@ -82,7 +86,7 @@
     const method=String(init.method||(input&&input.method)||'GET').toUpperCase();
     if(method==='GET'&&u.pathname==='/api/qa-status'&&lireSession())return reponse({available:true,mode:'cloud',owner:true});
     if(method==='GET'&&u.pathname==='/api/bootstrap')return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'}).then(async r=>{
-      if(!r.ok)return r;const d=await r.json();d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
+      if(!r.ok)return r;const d=await enrichir(await r.json());d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
       return new Response(JSON.stringify(d),{status:200,headers:{'content-type':'application/json; charset=utf-8'}});});
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);
