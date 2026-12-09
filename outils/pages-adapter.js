@@ -81,6 +81,9 @@
     if(u.origin!==location.origin||!u.pathname.startsWith('/api/'))return native(input,init);
     const method=String(init.method||(input&&input.method)||'GET').toUpperCase();
     if(method==='GET'&&u.pathname==='/api/qa-status'&&lireSession())return reponse({available:true,mode:'cloud',owner:true});
+    if(method==='GET'&&u.pathname==='/api/bootstrap')return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'}).then(async r=>{
+      if(!r.ok)return r;const d=await r.json();d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
+      return new Response(JSON.stringify(d),{status:200,headers:{'content-type':'application/json; charset=utf-8'}});});
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);
     if(method==='GET'&&rapport)return native(u.pathname+'.'+rapport[2],init);
