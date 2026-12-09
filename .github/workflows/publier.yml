@@ -48,6 +48,17 @@ jobs:
           fi
         env:
           JARVIS_QUALIF: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=qualification&jours=40
+      - name: Récupérer la santé des flux (Google)
+        run: |
+          if curl -fsSL --retry 2 --max-time 120 -o site/api/sources-sante.json "$JARVIS_SANTE"; then
+            node -e "const s=require('./site/api/sources-sante.json');if(!s.ok||!Array.isArray(s.flux))throw Error('santé illisible');console.log('Santé des flux',s.jour||'(pas encore mesurée)',s.total||0,'flux',JSON.stringify(s.compte||{}))" || rm -f site/api/sources-sante.json
+          fi
+          if [ ! -f site/api/sources-sante.json ]; then
+            echo "::warning::Santé des flux indisponible ; reprise de la dernière version publiée."
+            curl -fsS --max-time 60 -o site/api/sources-sante.json https://assistant-jarvis.github.io/api/sources-sante.json || echo '{"ok":true,"flux":[]}' > site/api/sources-sante.json
+          fi
+        env:
+          JARVIS_SANTE: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=sources
       - name: Contrôler le résultat
         run: |
           node -e "const b=require('./site/api/bootstrap.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!Array.isArray(b.editions)||!b.editions.length)throw Error('Archive trop petite ou illisible : publication annulée');console.log('Corpus',b.corpus.length,'éditions',b.editions.length,'dernière',b.editions[0].date)"
