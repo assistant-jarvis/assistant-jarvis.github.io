@@ -10,7 +10,7 @@
   const urlCle=u=>String(u||'').replace(/#.*$/,'').replace(/\/$/,'');
   let qualifs=null;
   const chargerQualifs=()=>qualifs||(qualifs=native('/api/qualification.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{const m=new Map();for(const q of (d&&d.items)||[])if(q&&q.url)m.set(urlCle(q.url),q);return m;}).catch(()=>new Map()));
-  const enrichir=async d=>{const m=await chargerQualifs();if(!m.size)return d;for(const e of d.corpus||[]){const q=m.get(urlCle(e.url));if(!q)continue;e.qualification={pertinent:q.pertinent,cellules:q.cellules,stade:q.stade,typeSource:q.typeSource,evenement:q.evenement,resume:q.resume,motif:q.motif,preuveDate:q.preuveDate,modele:q.modele};if(!e.factDate&&q.dateFait)e.factDate=q.dateFait;}return d;};
+  const enrichir=async d=>{const m=await chargerQualifs();if(!m.size)return d;for(const e of d.corpus||[]){const q=m.get(urlCle(e.url));if(!q)continue;e.qualification={v:q.v||1,pertinent:q.pertinent,cellules:q.cellules,stade:q.stade,typeSource:q.typeSource,evenement:q.evenement,resume:q.resume,motif:q.motif,preuveDate:q.preuveDate,modele:q.modele};if(!e.factDate&&q.dateFait)e.factDate=q.dateFait;}return d;};
   const reponse=(obj,status=200)=>Promise.resolve(new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json; charset=utf-8'}}));
   const lireSession=()=>{try{const s=JSON.parse(localStorage.getItem(STOCKAGE)||'null');return s&&/^[a-f0-9]{32}$/.test(s.id)&&/^[a-f0-9]{64}$/.test(s.cle)&&s.exp>Date.now()?s:null;}catch(_){return null;}};
   const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);}catch(_){}};
