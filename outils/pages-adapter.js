@@ -1,24 +1,91 @@
 /* Adaptateur GitHub Pages : la version publique est statique.
-   Les lectures /api/... sont servies par des fichiers JSON générés ;
-   les fonctions réservées au propriétaire (questions IA, notes, corrections)
-   renvoient un message clair tant qu'elles ne sont pas raccordées à Google. */
+   Lectures /api/... → fichiers JSON générés.
+   Propriétaire : connexion par lien unique envoyé par Google Jarvis à sa seule boîte,
+   puis questions IA signées avec la clé de session (jamais transmise en clair à Google après l'ouverture). */
 (()=>{
   const native=window.fetch.bind(window);
+  const GAS='https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec';
+  const STOCKAGE='jarvis-proprietaire-v1';
   const STATIC={'/api/bootstrap':'/api/bootstrap.json','/api/reports':'/api/reports.json','/api/qa-status':'/api/qa-status.json'};
   const reponse=(obj,status=200)=>Promise.resolve(new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json; charset=utf-8'}}));
+  const lireSession=()=>{try{const s=JSON.parse(localStorage.getItem(STOCKAGE)||'null');return s&&/^[a-f0-9]{32}$/.test(s.id)&&/^[a-f0-9]{64}$/.test(s.cle)&&s.exp>Date.now()?s:null;}catch(_){return null;}};
+  const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);}catch(_){}};
+  const google=async body=>{const r=await native(GAS,{method:'POST',headers:{'content-type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});let d;try{d=await r.json();}catch(_){throw Error('Google Jarvis ne répond pas correctement.');}if(!d.ok)throw Error(d.error||'Refus de Google Jarvis.');return d;};
+
+  function message(texte,duree=8000){
+    const el=document.createElement('div');el.setAttribute('role','status');el.textContent=texte;
+    el.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;max-width:min(560px,92vw);padding:12px 16px;border-radius:10px;background:#0f1b26;color:#e8eef4;border:1px solid #3b5368;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.35)';
+    const poser=()=>{document.body.appendChild(el);setTimeout(()=>el.remove(),duree);};
+    document.body?poser():addEventListener('DOMContentLoaded',poser);
+  }
+
+  // 1. Retour depuis le lien du courriel : on retire le jeton de l'adresse avant tout, puis on ouvre la session.
+  function traiterLien(){
+    const lien=location.hash.match(/^#proprietaire=([a-f0-9]{64})$/);
+    if(!lien)return;
+    history.replaceState(null,'',location.pathname+'#synthesis');
+    google({action:'connexion-valider',jeton:lien[1]})
+      .then(d=>{localStorage.setItem(STOCKAGE,JSON.stringify(d.session));sessionStorage.setItem('jarvis-bienvenue','1');location.reload();})
+      .catch(e=>message('Connexion impossible : '+e.message,12000));
+  }
+  traiterLien();addEventListener('hashchange',traiterLien,true);
+  if(sessionStorage.getItem('jarvis-bienvenue')){sessionStorage.removeItem('jarvis-bienvenue');message('Connecté en propriétaire sur ce navigateur pour 30 jours.');}
+
+  // 2. Demande d'un lien (remplace l'ancienne connexion du site OpenAI).
+  async function demanderLien(){
+    if(!confirm('Recevoir un lien de connexion propriétaire ?\n\nIl sera envoyé uniquement à l’adresse du propriétaire configurée dans Google Jarvis, et restera valable 15 minutes.'))return;
+    try{await google({action:'connexion-demande'});message('Lien envoyé à la boîte du propriétaire. Ouvrez-le sur cet appareil dans les 15 minutes.',12000);}
+    catch(e){message('Envoi impossible : '+e.message,12000);}
+  }
+  async function seDeconnecter(){
+    const s=lireSession();oublierSession();
+    if(s){try{const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s.cle),{name:'HMAC',hash:'SHA-256'},false,['sign']);const sig=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('fin\n'+s.id)))].map(v=>v.toString(16).padStart(2,'0')).join('');await google({action:'connexion-fin',session:s.id,preuve:sig});}catch(_){}}
+    location.reload();
+  }
+  document.addEventListener('click',e=>{
+    const a=e.target.closest&&e.target.closest('a');
+    if(!a)return;
+    const href=a.getAttribute('href')||'';
+    if(href.startsWith('/signin-with-chatgpt')||href==='#connexion-proprietaire'){e.preventDefault();e.stopPropagation();lireSession()?message('Vous êtes déjà connecté en propriétaire.'):demanderLien();return;}
+    if(/^\/api\/report\/\d{4}-\d{2}-\d{2}\/(pdf|docx)$/.test(href))a.setAttribute('href',href+'.'+href.split('/').pop());
+  },true);
+  addEventListener('DOMContentLoaded',()=>{
+    const b=document.createElement('button');const s=lireSession();
+    b.textContent=s?'Propriétaire · se déconnecter':'Connexion propriétaire';b.type='button';
+    b.style.cssText='position:fixed;right:14px;bottom:14px;z-index:9999;padding:7px 11px;border-radius:8px;font:12px system-ui,sans-serif;cursor:pointer;opacity:.85;background:#14212c;color:#cfd9e3;border:1px solid #3b5368';
+    b.onclick=()=>s?seDeconnecter():demanderLien();document.body.appendChild(b);
+  });
+
+  // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
+  let moteur=null,archive=null;
+  const chargerMoteur=()=>moteur||(moteur=import('/proprietaire.js').then(m=>m.default));
+  const chargerArchive=()=>archive||(archive=native('/api/bootstrap.json',{cache:'no-cache'}).then(r=>r.json()));
+  const memoire=new Map();
+  const BUCKET={async get(k){return memoire.has(k)?{etag:'m',text:async()=>memoire.get(k),json:async()=>JSON.parse(memoire.get(k))}:null},async head(k){return this.get(k)},async put(k,v){memoire.set(k,String(v));return {etag:'m'}},async list({prefix}){return {objects:[...memoire.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}},async delete(k){memoire.delete(k)}};
+  async function poserQuestion(corps){
+    const s=lireSession();
+    if(!s)return reponse({error:'Connexion propriétaire nécessaire : utilisez « Connexion propriétaire » en bas à droite.'},403);
+    const [w,data]=await Promise.all([chargerMoteur(),chargerArchive()]);
+    const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle};
+    return w.fetch(new Request(location.origin+'/api/question',{method:'POST',headers:{'content-type':'application/json','x-jarvis-proprietaire':'1'},body:corps}),env);
+  }
+
   window.fetch=(input,init={})=>{
     const url=typeof input==='string'?input:(input&&input.url)||'';
+    // Appel du moteur vers Google : ajout de l'identifiant de session, format accepté par Google sans prévol.
+    if(url===GAS&&init.body&&typeof init.body==='string'){
+      const s=lireSession();let b;try{b=JSON.parse(init.body);}catch(_){}
+      if(s&&b&&b.signature){b.session=s.id;return native(GAS,{method:'POST',headers:{'content-type':'text/plain;charset=utf-8'},body:JSON.stringify(b),signal:init.signal}).then(async r=>{const t=await r.clone().text();if(/Session propriétaire expirée/.test(t))oublierSession();return r;});}
+    }
     let u;try{u=new URL(url,location.href);}catch(_){return native(input,init);}
     if(u.origin!==location.origin||!u.pathname.startsWith('/api/'))return native(input,init);
     const method=String(init.method||(input&&input.method)||'GET').toUpperCase();
+    if(method==='GET'&&u.pathname==='/api/qa-status'&&lireSession())return reponse({available:true,mode:'cloud',owner:true});
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);
     if(method==='GET'&&rapport)return native(u.pathname+'.'+rapport[2],init);
+    if(method==='POST'&&u.pathname==='/api/question')return poserQuestion(typeof init.body==='string'?init.body:'{}');
     if(u.pathname==='/api/feed')return reponse({error:'Lecture directe des flux RSS indisponible sur la version publique.'},503);
-    return reponse({error:'Fonction réservée au propriétaire, pas encore raccordée sur cette version publique.'},403);
+    return reponse({error:'Fonction pas encore disponible sur la nouvelle adresse (notes et corrections : prochaine étape).'},403);
   };
-  document.addEventListener('click',e=>{
-    const a=e.target.closest&&e.target.closest('a[href^="/api/report/"]');
-    if(a&&/\/(pdf|docx)$/.test(a.getAttribute('href')))a.setAttribute('href',a.getAttribute('href')+'.'+a.getAttribute('href').split('/').pop());
-  },true);
 })();

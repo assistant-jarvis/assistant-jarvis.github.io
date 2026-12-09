@@ -23,6 +23,21 @@ const adaptateur=await readFile(new URL('./pages-adapter.js',import.meta.url),'u
 const page=(await readFile(out+'/index.html','utf8'));
 if(!page.includes('<head>'))throw Error('En-tête HTML introuvable');
 await writeFile(out+'/index.html',page.replace('<head>','<head><script>'+adaptateur.replaceAll('</script','<\\/script')+'</script>'));
+
+// Moteur allégé pour le navigateur du propriétaire : mêmes fonctions de recherche et de signature,
+// sans corpus initial, originaux ni page embarqués ; l'accès propriétaire réel est contrôlé par Google.
+{
+  const src=await readFile(new URL(process.env.JARVIS_MOTEUR||'../dist/server/index.js',import.meta.url),'utf8');
+  const couper=(texte,debut,fin,remplacement)=>{const i=texte.indexOf(debut),j=texte.indexOf(fin,i+debut.length);if(i<0||j<0)throw Error('Moteur : repère introuvable '+debut);return texte.slice(0,i)+remplacement+texte.slice(j);};
+  let leger=couper(src,'const SEED=','\nconst ORIGINAL_REPORTS=','const SEED={editions:[],corpus:[],sources:[],dailyCorpus:[]};');
+  leger=couper(leger,'const ORIGINAL_REPORTS=','\nconst SOURCE_REVIEWS=','const ORIGINAL_REPORTS=[];');
+  leger=couper(leger,'const HTML=','\n','const HTML="";');
+  const proprio=/const isOwner = [^\n]*\n/;
+  if(!proprio.test(leger))throw Error('Moteur : contrôle propriétaire introuvable');
+  leger=leger.replace(proprio,"const isOwner = request => request.headers.get('x-jarvis-proprietaire')==='1';\n");
+  await writeFile(out+'/proprietaire.js',leger);
+  done.push({path:'(moteur navigateur)',file:'proprietaire.js',bytes:Buffer.byteLength(leger)});
+}
 const reports=JSON.parse(await readFile(out+'/api/reports.json','utf8'));
 const list=Array.isArray(reports)?reports:(reports.reports||[]);
 let ok=0,missing=[];
