@@ -37,9 +37,30 @@ jobs:
           JARVIS_SOURCE: https://jarvis-centre-veille.foggyhouse2.chatgpt.site/api/bootstrap
       - name: Construire le site statique
         run: JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site | tee rapport.json
+      - name: Récupérer la qualification Jarvis (Google)
+        run: |
+          if curl -fsSL --retry 2 --max-time 120 -o site/api/qualification.json "$JARVIS_QUALIF"; then
+            node -e "const q=require('./site/api/qualification.json');if(!q.ok||!Array.isArray(q.items))throw Error('qualification illisible');console.log('Qualification',q.items.length,'informations')" || rm -f site/api/qualification.json
+          fi
+          if [ ! -f site/api/qualification.json ]; then
+            echo "::warning::Qualification indisponible ; reprise de la dernière version publiée."
+            curl -fsS --max-time 60 -o site/api/qualification.json https://assistant-jarvis.github.io/api/qualification.json || echo '{"ok":true,"items":[]}' > site/api/qualification.json
+          fi
+        env:
+          JARVIS_QUALIF: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=qualification&jours=40
       - name: Contrôler le résultat
         run: |
           node -e "const b=require('./site/api/bootstrap.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!Array.isArray(b.editions)||!b.editions.length)throw Error('Archive trop petite ou illisible : publication annulée');console.log('Corpus',b.corpus.length,'éditions',b.editions.length,'dernière',b.editions[0].date)"
+      - name: Résumé de la qualification
+        run: |
+          node -e "
+          const q=require('./site/api/qualification.json'),b=require('./site/api/bootstrap.json');
+          const cle=u=>String(u||'').replace(/#.*$/,'').replace(/\/$/,''),titres=new Map(b.corpus.map(e=>[cle(e.url),e.title]));
+          const it=q.items||[];console.log('Qualifiées',it.length,'pertinentes',it.filter(x=>x.pertinent).length,'avec date du fait',it.filter(x=>x.dateFait).length);
+          for(const c of q.cellules||[]){const l=it.filter(x=>x.pertinent&&(x.cellules||{})[c.id]>=2);console.log('--',c.nom,':',l.length);for(const x of l.slice(-4))console.log('   ',x.cellules[c.id],'|',(titres.get(cle(x.url))||'?').slice(0,90),'| fait',x.dateFait||'-','|',x.motif);}
+          const anciens=it.filter(x=>x.dateFait&&x.dateFait<x.date&&(Date.parse(x.date)-Date.parse(x.dateFait))>3*864e5);console.log('-- Faits anciens repérés :',anciens.length);for(const x of anciens.slice(0,5))console.log('   ',(titres.get(cle(x.url))||'?').slice(0,80),'| veille',x.date,'| fait',x.dateFait,'|',x.preuveDate.slice(0,80));
+          console.log('-- Hors périmètre :');for(const x of it.filter(x=>!x.pertinent).slice(0,6))console.log('   ',(titres.get(cle(x.url))||'?').slice(0,90));
+          "
       - name: Mettre à jour l'état publié
         run: |
           node -e "const b=require('./site/api/bootstrap.json');require('fs').writeFileSync('etat.json',JSON.stringify({derniereEdition:b.editions[0].date,editions:b.editions.length,corpus:b.corpus.length,derniereJournee:[...new Set(b.corpus.map(x=>x.date))].sort().pop()},null,1)+'\n')"
