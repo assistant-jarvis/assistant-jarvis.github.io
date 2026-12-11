@@ -70,6 +70,37 @@
       try{const d=await google({action:'connexion-code',identifiant:iId.value,code:iCode.value});localStorage.setItem(STOCKAGE,JSON.stringify(d.session));sessionStorage.setItem('jarvis-bienvenue',d.session.nom||'1');location.reload();}
       catch(x){erreur.textContent=x.message;ok.disabled=false;ok.textContent='Se connecter';iCode.value='';iCode.focus();}};
   }
+  // 2 ter. Réglages du propriétaire (11 décembre 2026) : la clé Claude est saisie ici, envoyée signée à Google qui la vérifie
+  // auprès d'Anthropic et la range dans ses propriétés. Elle n'est ni gardée dans le navigateur ni réaffichée.
+  async function signer(s,action,payload){
+    const ts=Math.floor(Date.now()/1000),nonce=crypto.randomUUID().replace(/-/g,'');
+    const message='v1\n'+ts+'\n'+nonce+'\n'+action+'\n'+JSON.stringify(payload).replace(/[\u007f-\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+    const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s.cle),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const signature=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(message)))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    return {version:1,ts,nonce,action,payload,session:s.id,signature};
+  }
+  function fenetreReglages(){
+    const s=lireSession();if(!s||s.role==='invite'||document.getElementById('jarvis-reglages'))return;
+    const fond=document.createElement('div');fond.id='jarvis-reglages';fond.setAttribute('role','dialog');fond.setAttribute('aria-modal','true');fond.setAttribute('aria-label','Réglages du propriétaire');
+    fond.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(5,10,15,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+    const boite=document.createElement('form');boite.style.cssText='width:min(420px,100%);background:#0f1b26;color:#e8eef4;border:1px solid #3b5368;border-radius:12px;padding:20px;font:14px/1.45 system-ui,sans-serif;display:grid;gap:10px';
+    const el=(tag,props={},texte)=>{const x=document.createElement(tag);Object.assign(x,props);if(texte)x.textContent=texte;return x;};
+    const titre=el('strong',{},'Réglages · clé Claude (Anthropic)');titre.style.fontSize='16px';
+    const aide=el('p',{},'Collez la clé créée sur platform.claude.com (elle commence par « sk-ant- »). Jarvis la vérifie auprès d’Anthropic puis la range dans Google ; elle ne sera plus jamais affichée.');aide.style.cssText='margin:0;color:#b8c7d4;font-size:13px';
+    const champ=el('input',{type:'password',autocomplete:'off',spellcheck:false,placeholder:'sk-ant-…',maxLength:320});champ.style.cssText='padding:9px 10px;border-radius:8px;border:1px solid #3b5368;background:#14212c;color:#e8eef4;font:14px ui-monospace,monospace';
+    const etat=el('div',{role:'status'});etat.style.cssText='min-height:1em;color:#cfe8d0';
+    const ok=el('button',{type:'submit'},'Vérifier et enregistrer');ok.style.cssText='padding:9px;border-radius:8px;border:0;background:#3f7cac;color:white;font:600 14px system-ui,sans-serif;cursor:pointer';
+    const retirer=el('button',{type:'button'},'Retirer la clé (revenir à Gemini)');retirer.style.cssText='background:none;border:0;color:#9fc3e3;text-decoration:underline;cursor:pointer;font:13px system-ui,sans-serif;padding:0;justify-self:start';
+    const fermer=el('button',{type:'button'},'Fermer');fermer.style.cssText='background:none;border:1px solid #3b5368;color:#cfd9e3;border-radius:8px;padding:7px;cursor:pointer';
+    boite.append(titre,aide,champ,etat,ok,retirer,fermer);fond.append(boite);document.body.append(fond);champ.focus();
+    const quitter=()=>{champ.value='';fond.remove();};fermer.onclick=quitter;fond.addEventListener('keydown',e=>{if(e.key==='Escape')quitter();});
+    const envoyer=async payload=>{etat.style.color='#cfe8d0';etat.textContent='Vérification…';ok.disabled=retirer.disabled=true;
+      try{const d=await google(await signer(s,'reglage',payload));etat.textContent=d.message||'Enregistré.';champ.value='';}
+      catch(x){etat.style.color='#ffb4a8';etat.textContent=x.message;if(/Session propriétaire expirée/.test(x.message)){localStorage.removeItem(STOCKAGE);}}
+      finally{ok.disabled=retirer.disabled=false;}};
+    boite.onsubmit=e=>{e.preventDefault();if(champ.value.trim())envoyer({nom:'cle-claude',valeur:champ.value.trim()});};
+    retirer.onclick=()=>envoyer({nom:'cle-claude',supprimer:true});
+  }
   async function seDeconnecter(){
     const s=lireSession();oublierSession();
     if(s){try{const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s.cle),{name:'HMAC',hash:'SHA-256'},false,['sign']);const sig=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('fin\n'+s.id)))].map(v=>v.toString(16).padStart(2,'0')).join('');await google({action:'connexion-fin',session:s.id,preuve:sig});}catch(_){}}
@@ -87,6 +118,7 @@
     b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · se déconnecter':'Connexion';b.type='button';
     b.style.cssText='position:fixed;right:14px;bottom:14px;z-index:9999;padding:7px 11px;border-radius:8px;font:12px system-ui,sans-serif;cursor:pointer;opacity:.85;background:#14212c;color:#cfd9e3;border:1px solid #3b5368';
     b.onclick=()=>s?seDeconnecter():fenetreConnexion();document.body.appendChild(b);
+    if(s&&s.role!=='invite'){const r=document.createElement('button');r.type='button';r.textContent='Réglages';r.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');r.onclick=fenetreReglages;document.body.appendChild(r);}
   });
 
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
