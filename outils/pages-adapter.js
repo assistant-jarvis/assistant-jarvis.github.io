@@ -1,6 +1,6 @@
 /* Adaptateur GitHub Pages : la version publique est statique.
    Lectures /api/... → fichiers JSON générés.
-   Propriétaire : connexion par lien unique envoyé par Google Jarvis à sa seule boîte,
+   Propriétaire : connexion par lien unique envoyé par Google Jarvis à sa seule boîte ; invités : identifiant + code d'accès (11 déc. 2026),
    puis questions IA signées avec la clé de session (jamais transmise en clair à Google après l'ouverture). */
 (()=>{
   const native=window.fetch.bind(window);
@@ -40,13 +40,35 @@
       .catch(e=>message('Connexion impossible : '+e.message,12000));
   }
   traiterLien();addEventListener('hashchange',traiterLien,true);
-  if(sessionStorage.getItem('jarvis-bienvenue')){sessionStorage.removeItem('jarvis-bienvenue');message('Connecté en propriétaire sur ce navigateur pour 30 jours.');}
+  {const b=sessionStorage.getItem('jarvis-bienvenue');if(b){sessionStorage.removeItem('jarvis-bienvenue');message(b==='1'?'Connecté en propriétaire sur ce navigateur pour 30 jours.':'Connecté ('+b+') sur ce navigateur pour 30 jours.');}}
 
   // 2. Demande d'un lien (remplace l'ancienne connexion du site OpenAI).
   async function demanderLien(){
     if(!confirm('Recevoir un lien de connexion propriétaire ?\n\nIl sera envoyé uniquement à l’adresse du propriétaire configurée dans Google Jarvis, et restera valable 15 minutes.'))return;
     try{await google({action:'connexion-demande'});message('Lien envoyé à la boîte du propriétaire. Ouvrez-le sur cet appareil dans les 15 minutes.',12000);}
     catch(e){message('Envoi impossible : '+e.message,12000);}
+  }
+  // 2 bis. Comptes invités (11 décembre 2026) : identifiant + code d'accès. Fenêtre construite sans HTML injecté.
+  function fenetreConnexion(){
+    if(document.getElementById('jarvis-connexion'))return;
+    const fond=document.createElement('div');fond.id='jarvis-connexion';fond.setAttribute('role','dialog');fond.setAttribute('aria-modal','true');fond.setAttribute('aria-label','Connexion à Jarvis');
+    fond.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(5,10,15,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+    const boite=document.createElement('form');boite.style.cssText='width:min(380px,100%);background:#0f1b26;color:#e8eef4;border:1px solid #3b5368;border-radius:12px;padding:20px;font:14px/1.45 system-ui,sans-serif;display:grid;gap:10px';
+    const el=(tag,props={},texte)=>{const x=document.createElement(tag);Object.assign(x,props);if(texte)x.textContent=texte;return x;};
+    const champ='padding:9px 10px;border-radius:8px;border:1px solid #3b5368;background:#14212c;color:#e8eef4;font:15px system-ui,sans-serif';
+    const titre=el('strong',{},'Se connecter à Jarvis');titre.style.fontSize='16px';
+    const lId=el('label',{},'Identifiant'),iId=el('input',{name:'username',autocomplete:'username',required:true,maxLength:40,autocapitalize:'none',spellcheck:false});iId.style.cssText=champ;
+    const lCode=el('label',{},'Code d’accès'),iCode=el('input',{name:'password',type:'password',autocomplete:'current-password',required:true,maxLength:40,placeholder:'XXXX-XXXX-XXXX-XXXX'});iCode.style.cssText=champ;
+    const erreur=el('div',{role:'alert'});erreur.style.cssText='color:#ffb4a8;min-height:1em';
+    const ok=el('button',{type:'submit'},'Se connecter');ok.style.cssText='padding:9px;border-radius:8px;border:0;background:#3f7cac;color:white;font:600 14px system-ui,sans-serif;cursor:pointer';
+    const lien=el('button',{type:'button'},'Propriétaire : recevoir un lien par courriel');lien.style.cssText='background:none;border:0;color:#9fc3e3;text-decoration:underline;cursor:pointer;font:13px system-ui,sans-serif;padding:0;justify-self:start';
+    const fermer=el('button',{type:'button'},'Annuler');fermer.style.cssText='background:none;border:1px solid #3b5368;color:#cfd9e3;border-radius:8px;padding:7px;cursor:pointer';
+    boite.append(titre,lId,iId,lCode,iCode,erreur,ok,lien,fermer);fond.append(boite);document.body.append(fond);iId.focus();
+    const quitter=()=>fond.remove();fermer.onclick=quitter;fond.addEventListener('click',e=>{if(e.target===fond)quitter();});fond.addEventListener('keydown',e=>{if(e.key==='Escape')quitter();});
+    lien.onclick=()=>{quitter();demanderLien();};
+    boite.onsubmit=async e=>{e.preventDefault();erreur.textContent='';ok.disabled=true;ok.textContent='Vérification…';
+      try{const d=await google({action:'connexion-code',identifiant:iId.value,code:iCode.value});localStorage.setItem(STOCKAGE,JSON.stringify(d.session));sessionStorage.setItem('jarvis-bienvenue',d.session.nom||'1');location.reload();}
+      catch(x){erreur.textContent=x.message;ok.disabled=false;ok.textContent='Se connecter';iCode.value='';iCode.focus();}};
   }
   async function seDeconnecter(){
     const s=lireSession();oublierSession();
@@ -57,14 +79,14 @@
     const a=e.target.closest&&e.target.closest('a');
     if(!a)return;
     const href=a.getAttribute('href')||'';
-    if(href.startsWith('/signin-with-chatgpt')||href==='#connexion-proprietaire'){e.preventDefault();e.stopPropagation();lireSession()?message('Vous êtes déjà connecté en propriétaire.'):demanderLien();return;}
+    if(href.startsWith('/signin-with-chatgpt')||href==='#connexion-proprietaire'){e.preventDefault();e.stopPropagation();lireSession()?message('Vous êtes déjà connecté.'):fenetreConnexion();return;}
     if(/^\/api\/report\/\d{4}-\d{2}-\d{2}\/(pdf|docx)$/.test(href))a.setAttribute('href',href+'.'+href.split('/').pop());
   },true);
   addEventListener('DOMContentLoaded',()=>{
     const b=document.createElement('button');const s=lireSession();
-    b.textContent=s?'Propriétaire · se déconnecter':'Connexion propriétaire';b.type='button';
+    b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · se déconnecter':'Connexion';b.type='button';
     b.style.cssText='position:fixed;right:14px;bottom:14px;z-index:9999;padding:7px 11px;border-radius:8px;font:12px system-ui,sans-serif;cursor:pointer;opacity:.85;background:#14212c;color:#cfd9e3;border:1px solid #3b5368';
-    b.onclick=()=>s?seDeconnecter():demanderLien();document.body.appendChild(b);
+    b.onclick=()=>s?seDeconnecter():fenetreConnexion();document.body.appendChild(b);
   });
 
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
@@ -75,7 +97,7 @@
   const BUCKET={async get(k){return memoire.has(k)?{etag:'m',text:async()=>memoire.get(k),json:async()=>JSON.parse(memoire.get(k))}:null},async head(k){return this.get(k)},async put(k,v){memoire.set(k,String(v));return {etag:'m'}},async list({prefix}){return {objects:[...memoire.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}},async delete(k){memoire.delete(k)}};
   async function poserQuestion(corps){
     const s=lireSession();
-    if(!s)return reponse({error:'Connexion propriétaire nécessaire : utilisez « Connexion propriétaire » en bas à droite.'},403);
+    if(!s)return reponse({error:'Connexion nécessaire : utilisez « Connexion » en bas à droite.'},403);
     const [w,data]=await Promise.all([chargerMoteur(),chargerArchive()]);
     const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle};
     return w.fetch(new Request(location.origin+'/api/question',{method:'POST',headers:{'content-type':'application/json','x-jarvis-proprietaire':'1'},body:corps}),env);
