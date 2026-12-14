@@ -1,0 +1,31 @@
+# Actualise chaque lundi les données récentes du Factbook (dirigeants Wikidata, Banque mondiale, SIPRI, IISS, FMI).
+# API publiques, aucune clé. Le site les prend en compte à la publication horaire suivante.
+name: Actualiser le Factbook
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: factbook
+  cancel-in-progress: false
+jobs:
+  actualiser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Interroger les sources ouvertes
+        run: node outils/actualiser-factbook.mjs outils/factbook
+      - name: Enregistrer
+        run: |
+          git add outils/factbook/actualise.json
+          if git diff --cached --quiet; then echo "Rien de nouveau"; exit 0; fi
+          git config user.name "Jarvis"
+          git config user.email "mail.jarvis.assistant@gmail.com"
+          git commit -m "Factbook : données récentes du $(date -u +%F)"
+          git pull --rebase && git push
