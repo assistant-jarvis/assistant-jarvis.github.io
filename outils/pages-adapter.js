@@ -133,7 +133,7 @@
     const s=lireSession();
     if(!s)return reponse({error:'Connexion nécessaire : utilisez « Connexion » dans le menu (Plus sur téléphone).'},403);
     const [w,data]=await Promise.all([chargerMoteur(),chargerArchive()]);
-    const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle,FACTBOOK:code=>native('/api/factbook/'+encodeURIComponent(code)+'.json').then(r=>r.ok?r.json():null),FACTBOOK_INDEX:()=>native('/api/factbook/index.json').then(r=>r.ok?r.json():{pays:[]}).then(j=>j.pays)};
+    const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle,FACTBOOK:code=>Promise.all([native('/api/factbook/'+encodeURIComponent(code)+'.json').then(r=>r.ok?r.json():null),(window.__jarvisActu||(window.__jarvisActu=native('/api/factbook/actualise.json').then(r=>r.ok?r.json():null).catch(()=>null)))]).then(([f,a])=>f&&Object.assign(f,{actuel:a?.pays?.[f.code]||null,actuelLe:a?.genereLe||null})),FACTBOOK_INDEX:()=>native('/api/factbook/index.json').then(r=>r.ok?r.json():{pays:[]}).then(j=>j.pays)};
     return w.fetch(new Request(location.origin+'/api/question',{method:'POST',headers:{'content-type':'application/json','x-jarvis-proprietaire':'1'},body:corps}),env);
   }
 
