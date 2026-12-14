@@ -133,7 +133,7 @@
     const s=lireSession();
     if(!s)return reponse({error:'Connexion nécessaire : utilisez « Connexion » dans le menu (Plus sur téléphone).'},403);
     const [w,data]=await Promise.all([chargerMoteur(),chargerArchive()]);
-    const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle};
+    const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle,FACTBOOK:code=>native('/api/factbook/'+encodeURIComponent(code)+'.json').then(r=>r.ok?r.json():null),FACTBOOK_INDEX:()=>native('/api/factbook/index.json').then(r=>r.ok?r.json():{pays:[]}).then(j=>j.pays)};
     return w.fetch(new Request(location.origin+'/api/question',{method:'POST',headers:{'content-type':'application/json','x-jarvis-proprietaire':'1'},body:corps}),env);
   }
 
@@ -154,6 +154,7 @@
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);
     if(method==='GET'&&rapport)return native(u.pathname+'.'+rapport[2],init);
+    if(method==='GET'&&/^\/api\/factbook\/[A-Za-z0-9-]+\.json$/.test(u.pathname))return native(u.pathname,init);
     if(method==='POST'&&u.pathname==='/api/question')return poserQuestion(typeof init.body==='string'?init.body:'{}');
     if(u.pathname==='/api/feed')return reponse({error:'Lecture directe des flux RSS indisponible sur la version publique.'},503);
     return reponse({error:'Fonction pas encore disponible sur la nouvelle adresse (notes et corrections : prochaine étape).'},403);
