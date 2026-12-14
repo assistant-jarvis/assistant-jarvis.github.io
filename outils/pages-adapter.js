@@ -117,8 +117,10 @@
     const b=document.createElement('button');const s=lireSession();
     b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · se déconnecter':'Connexion';b.type='button';
     b.style.cssText='position:fixed;right:14px;bottom:14px;z-index:9999;padding:7px 11px;border-radius:8px;font:12px system-ui,sans-serif;cursor:pointer;opacity:.85;background:#14212c;color:#cfd9e3;border:1px solid #3b5368';
-    b.onclick=()=>s?seDeconnecter():fenetreConnexion();document.body.appendChild(b);
-    if(s&&s.role!=='invite'){const r=document.createElement('button');r.type='button';r.textContent='Réglages';r.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');r.onclick=fenetreReglages;document.body.appendChild(r);}
+    b.onclick=()=>s?seDeconnecter():fenetreConnexion();
+    const place=document.getElementById('compte-slot');
+    if(place){b.style.cssText='';b.className='btn';b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · déconnexion':'Connexion';place.appendChild(b);}else document.body.appendChild(b);
+    if(s&&s.role!=='invite'){const r=document.createElement('button');r.type='button';r.textContent='Réglages';r.onclick=fenetreReglages;if(place){r.className='btn';place.appendChild(r);}else{r.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');document.body.appendChild(r);}}
   });
 
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
@@ -129,7 +131,7 @@
   const BUCKET={async get(k){return memoire.has(k)?{etag:'m',text:async()=>memoire.get(k),json:async()=>JSON.parse(memoire.get(k))}:null},async head(k){return this.get(k)},async put(k,v){memoire.set(k,String(v));return {etag:'m'}},async list({prefix}){return {objects:[...memoire.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}},async delete(k){memoire.delete(k)}};
   async function poserQuestion(corps){
     const s=lireSession();
-    if(!s)return reponse({error:'Connexion nécessaire : utilisez « Connexion » en bas à droite.'},403);
+    if(!s)return reponse({error:'Connexion nécessaire : utilisez « Connexion » dans le menu (Plus sur téléphone).'},403);
     const [w,data]=await Promise.all([chargerMoteur(),chargerArchive()]);
     const env={BUCKET,REPLICA:{data,lastSuccess:null,error:null},JARVIS_BRIDGE_URL:GAS,JARVIS_BRIDGE_SECRET:s.cle};
     return w.fetch(new Request(location.origin+'/api/question',{method:'POST',headers:{'content-type':'application/json','x-jarvis-proprietaire':'1'},body:corps}),env);
