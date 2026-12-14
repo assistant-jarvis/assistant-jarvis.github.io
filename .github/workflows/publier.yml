@@ -42,7 +42,9 @@ jobs:
         env:
           JARVIS_ARCHIVE: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=archive
       - name: Construire le site statique
-        run: JARVIS_ORIGINAUX=outils/originaux JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site ajouts.json | tee rapport.json
+        run: |
+          JARVIS_ORIGINAUX=outils/originaux JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site ajouts.json | tee rapport.json
+          mkdir -p site/api/factbook && cp outils/factbook/*.json site/api/factbook/ && echo "Factbook : $(ls site/api/factbook | wc -l) fichiers"
       - name: Récupérer la qualification Jarvis (Google)
         run: |
           if curl -fsSL --retry 2 --max-time 120 -o site/api/qualification.json "$JARVIS_QUALIF"; then
