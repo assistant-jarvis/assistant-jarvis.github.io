@@ -303,7 +303,7 @@ async function storeReportBytes(env,b,bytes){
 async function serveReport(env,date,format){
  if(!validDate(date)||!['pdf','docx'].includes(format))return json({error:'Document introuvable'},404);
  const stored=await env.BUCKET.get('report-files/'+date+'-'+format+'.json');const doc=stored?await stored.json():ORIGINAL_REPORTS.find(r=>r.date===date&&r.format===format);
- if(!doc){if(env.REPLICA?.data?.reports?.some(r=>r.date===date&&r.format===format))return fetch('https://jarvis-centre-veille.foggyhouse2.chatgpt.site/api/report/'+date+'/'+format);return json({error:'Original non archivé pour cette date'},404);}
+ if(!doc){if(env.REPLICA?.data?.reports?.some(r=>r.date===date&&r.format===format)){const r=await fetch('https://assistant-jarvis.github.io/api/report/'+date+'/'+format+'.'+format);return new Response(r.body,{status:r.status,headers:{'content-type':r.headers.get('content-type')||'application/octet-stream'}});}return json({error:'Original non archivé pour cette date'},404);}
  const binary=atob(doc.base64),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));return new Response(bytes,{headers:{'content-type':doc.mime,'content-disposition':`attachment; filename="Jarvis-${date}.${format}"; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,'content-length':String(bytes.length),'cache-control':'public, max-age=300','x-content-type-options':'nosniff'}});
 }
 async function listSyntheses(env){const map=new Map((env.REPLICA?.data?.syntheses||[]).map(r=>[r.axis+'-'+r.date,r]));for(const o of await listObjects(env.BUCKET,'syntheses/')){const r=await(await env.BUCKET.get(o.key)).json();map.set(r.axis+'-'+r.date,r);}return [...map.values()].sort((a,b)=>b.date.localeCompare(a.date)||a.axis.localeCompare(b.axis));}
@@ -343,7 +343,7 @@ async function allData(env){
   const saved=editorial.get(e.id);if(saved){if(saved.topics!==undefined)e.manualTopics=saved.topics;if(saved.review)e.reviewInfo=saved.review;}
   enrichEvent(e);
  }
- return {syntheses:await listSyntheses(env),reports:await listReports(env),replication:env.REPLICA?{lastSuccess:env.REPLICA.lastSuccess,error:env.REPLICA.error}:null,editions,corpus,coverage:archives.map(({events,...a})=>({...a,count:events.length})),sources:SEED.sources,annotations,storage:'online',preparedAt:SEED.preparedAt};
+ return {syntheses:await listSyntheses(env),reports:await listReports(env),replication:env.REPLICA?{lastSuccess:env.REPLICA.lastSuccess,error:env.REPLICA.error}:null,editions,corpus,coverage:[...archives.map(({events,...a})=>({...a,count:events.length})),...(mirror?.coverage||[]).filter(c=>!archives.some(a=>a.date===c.date))].sort((a,b)=>b.date.localeCompare(a.date)),sources:SEED.sources,annotations,storage:'online',preparedAt:SEED.preparedAt};
 }
 async function saveEdition(env,input,replace=false){
  const edition=validateEdition(input);const key='editions/'+edition.date+'.json';const body=JSON.stringify(edition);const old=await env.BUCKET.get(key);

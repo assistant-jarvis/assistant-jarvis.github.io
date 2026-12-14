@@ -3,7 +3,7 @@
 import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 const worker=(await import(new URL(process.env.JARVIS_MOTEUR||'../dist/server/index.js',import.meta.url))).default;
-const [,, source='.standalone-data/online-mirror.json', out='site'] = process.argv;
+const [,, source='.standalone-data/online-mirror.json', out='site', complements=''] = process.argv;
 const raw=JSON.parse(await readFile(source,'utf8'));
 const data=raw.data&&raw.data.corpus?raw.data:raw;
 if(!Array.isArray(data.editions)||!Array.isArray(data.corpus))throw Error('Archive publique non reconnue');
@@ -14,6 +14,38 @@ const env={BUCKET,REPLICA:{data,lastSuccess:raw.lastSuccess||null,error:null}};
 const origin='https://assistant-jarvis.github.io';
 async function get(path){const r=await worker.fetch(new Request(origin+path),env);return r;}
 await rm(out,{recursive:true,force:true});
+// Originaux Word/PDF conservés dans le dépôt public (outils/originaux) : chargés tels quels, empreinte contrôlée.
+const originaux={charges:0,refuses:[]};
+if(process.env.JARVIS_ORIGINAUX){
+  const {readdir}=await import('node:fs/promises');const {createHash}=await import('node:crypto');
+  const meta=new Map((data.reports||[]).map(r=>[r.date+'-'+r.format,r]));
+  for(const nom of await readdir(process.env.JARVIS_ORIGINAUX).catch(()=>[])){
+    const m=/^(\d{4}-\d{2}-\d{2})-(pdf|docx)\.(pdf|docx)$/.exec(nom);if(!m||m[2]!==m[3])continue;
+    const r=meta.get(m[1]+'-'+m[2]);const octets=await readFile(process.env.JARVIS_ORIGINAUX+'/'+nom);
+    if(!r||(r.sha256&&createHash('sha256').update(octets).digest('hex')!==r.sha256)){originaux.refuses.push(nom);continue;}
+    await BUCKET.put('report-files/'+m[1]+'-'+m[2]+'.json',JSON.stringify({...r,base64:octets.toString('base64')}));originaux.charges++;
+  }
+}
+// 14 décembre 2026 : ajouts des trois derniers jours préparés par Google (doGet action=archive).
+// Ils passent par la même porte /api/sync que l’ancien transfert, signés ici avec un secret jetable.
+const ajouts={appliques:0,ignores:0,erreurs:[]};
+if(complements){
+  const c=JSON.parse(await readFile(complements,'utf8'));
+  if(!c.ok||!Array.isArray(c.envois))throw Error('Ajouts Google illisibles');
+  const {randomBytes,createHmac,randomUUID}=await import('node:crypto');
+  env.JARVIS_BRIDGE_SECRET=randomBytes(32).toString('hex');
+  const message=b=>'v1\n'+b.ts+'\n'+b.nonce+'\n'+b.action+'\n'+JSON.stringify(b.payload).replace(/[\u007f-\uffff]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
+  const dejaPubliees=new Set(data.editions.map(e=>e.date));
+  for(const {action,payload} of c.envois){
+    if(!['corpus','edition','report'].includes(action)){ajouts.ignores++;continue;}
+    if(action==='edition'&&dejaPubliees.has(payload?.edition?.date)){ajouts.ignores++;continue;}
+    const b={version:1,ts:Math.floor(Date.now()/1000),nonce:randomUUID(),action,payload};
+    b.signature=createHmac('sha256',env.JARVIS_BRIDGE_SECRET).update(message(b),'utf8').digest('hex');
+    const r=await worker.fetch(new Request(origin+'/api/sync',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}),env);
+    if(r.ok)ajouts.appliques++;else ajouts.erreurs.push(action+' '+(payload?.date||payload?.edition?.date||'')+' → '+r.status+' '+(await r.text()).slice(0,150));
+  }
+  delete env.JARVIS_BRIDGE_SECRET;
+}
 async function save(path,file,{binary=false}={}){const r=await get(path);if(!r.ok)throw Error(path+' → HTTP '+r.status);const buf=Buffer.from(await r.arrayBuffer());await mkdir(dirname(out+'/'+file),{recursive:true});await writeFile(out+'/'+file,buf);return {path,file,bytes:buf.length,type:r.headers.get('content-type')};}
 const done=[];
 done.push(await save('/','index.html'));
@@ -44,4 +76,4 @@ let ok=0,missing=[];
 for(const r of list){try{await save('/api/report/'+r.date+'/'+r.format,'api/report/'+r.date+'/'+r.format+'.'+r.format,{binary:true});ok++;}catch(e){missing.push(r.date+'/'+r.format+' '+e.message);}}
 await writeFile(out+'/.nojekyll','');
 const b=JSON.parse(await readFile(out+'/api/bootstrap.json','utf8'));
-console.log(JSON.stringify({files:done,originaux:ok,manquants:missing.slice(0,5),corpus:b.corpus?.length,editions:b.editions?.length,derniereEdition:b.editions?.[0]?.date,viewer:b.viewer},null,1));
+console.log(JSON.stringify({originauxDepot:originaux,ajoutsGoogle:ajouts,files:done,originaux:ok,manquants:missing.slice(0,5),corpus:b.corpus?.length,editions:b.editions?.length,derniereEdition:b.editions?.[0]?.date,viewer:b.viewer},null,1));

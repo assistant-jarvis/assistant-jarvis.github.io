@@ -1,6 +1,7 @@
 name: Publier Jarvis
-# Reconstruit le site public chaque heure à partir de l'archive publique Jarvis.
-# Aucune clé ni donnée privée : l'archive lue est déjà publique.
+# Reconstruit le site public chaque heure : archive déjà publiée (base) + ajouts des trois derniers jours
+# préparés par Google (doGet action=archive). Depuis le 14/12/2026, plus aucun passage par l'ancien site ChatGPT.
+# Aucune clé ni donnée privée : tout ce qui est lu est déjà public.
 on:
   push:
     branches: [main]
@@ -24,19 +25,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Récupérer l'archive publique
+      - name: Récupérer l'archive publiée (base)
         run: |
           set -e
-          if curl -fsS --retry 2 --max-time 90 -o archive.json "$JARVIS_SOURCE"; then
-            echo "Archive en ligne récupérée."
-          else
-            echo "::warning::Archive en ligne indisponible ; reprise de la dernière version publiée."
-            curl -fsS --max-time 90 -o archive.json https://assistant-jarvis.github.io/api/bootstrap.json
+          curl -fsS --retry 3 --max-time 120 -o archive.json https://assistant-jarvis.github.io/api/bootstrap.json
+          node -e "const b=require('./archive.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!b.editions?.length)throw Error('Base publiée illisible : publication annulée');console.log('Base publiée',b.corpus.length,'informations',b.editions.length,'éditions')"
+      - name: Récupérer les ajouts des trois derniers jours (Google)
+        run: |
+          if curl -fsSL --retry 2 --max-time 120 -o ajouts.json "$JARVIS_ARCHIVE"; then
+            node -e "const c=require('./ajouts.json');if(!c.ok||!Array.isArray(c.envois))throw Error(c.error||'ajouts illisibles');console.log('Ajouts Google préparés le',c.preparedAt,':',c.envois.length,'envois')" || rm -f ajouts.json
+          fi
+          if [ ! -f ajouts.json ]; then
+            echo "::warning::Ajouts Google indisponibles ; le site est republié sans nouveauté."
+            echo '{"ok":true,"envois":[]}' > ajouts.json
           fi
         env:
-          JARVIS_SOURCE: https://jarvis-centre-veille.foggyhouse2.chatgpt.site/api/bootstrap
+          JARVIS_ARCHIVE: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=archive
       - name: Construire le site statique
-        run: JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site | tee rapport.json
+        run: JARVIS_ORIGINAUX=outils/originaux JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site ajouts.json | tee rapport.json
       - name: Récupérer la qualification Jarvis (Google)
         run: |
           if curl -fsSL --retry 2 --max-time 120 -o site/api/qualification.json "$JARVIS_QUALIF"; then
@@ -61,7 +67,7 @@ jobs:
           JARVIS_SANTE: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec?action=sources
       - name: Contrôler le résultat
         run: |
-          node -e "const b=require('./site/api/bootstrap.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!Array.isArray(b.editions)||!b.editions.length)throw Error('Archive trop petite ou illisible : publication annulée');console.log('Corpus',b.corpus.length,'éditions',b.editions.length,'dernière',b.editions[0].date)"
+          node -e "const b=require('./site/api/bootstrap.json'),a=require('./archive.json');if(!Array.isArray(b.corpus)||b.corpus.length<1000||!Array.isArray(b.editions)||!b.editions.length)throw Error('Archive trop petite ou illisible : publication annulée');if(b.corpus.length<a.corpus.length*0.98||b.editions.length<a.editions.length)throw Error('Archive plus petite que la base publiée ('+b.corpus.length+'/'+a.corpus.length+') : publication annulée');let r={};try{const t=require('fs').readFileSync('./rapport.json','utf8');r=JSON.parse(t.slice(t.indexOf('{')));}catch(e){}if(r.manquants?.length)console.log('::warning::Originaux manquants',r.manquants.join(', '));console.log('Corpus',b.corpus.length,'(base',a.corpus.length+')','éditions',b.editions.length,'dernière',b.editions[0].date,'originaux',r.originaux)"
       - name: Résumé de la qualification
         run: |
           node -e "
@@ -72,14 +78,27 @@ jobs:
           const anciens=it.filter(x=>x.dateFait&&x.dateFait<x.date&&(Date.parse(x.date)-Date.parse(x.dateFait))>3*864e5);console.log('-- Faits anciens repérés :',anciens.length);for(const x of anciens.slice(0,5))console.log('   ',(titres.get(cle(x.url))||'?').slice(0,80),'| veille',x.date,'| fait',x.dateFait,'|',x.preuveDate.slice(0,80));
           console.log('-- Hors périmètre :');for(const x of it.filter(x=>!x.pertinent).slice(0,6))console.log('   ',(titres.get(cle(x.url))||'?').slice(0,90));
           "
-      - name: Mettre à jour l'état publié
+      - name: Mettre à jour l'état publié et conserver les nouveaux originaux
         run: |
           node -e "const b=require('./site/api/bootstrap.json');require('fs').writeFileSync('etat.json',JSON.stringify({derniereEdition:b.editions[0].date,editions:b.editions.length,corpus:b.corpus.length,derniereJournee:[...new Set(b.corpus.map(x=>x.date))].sort().pop()},null,1)+'\n')"
-          if ! git diff --quiet -- etat.json 2>/dev/null || [ -z "$(git ls-files etat.json)" ]; then
+          mkdir -p outils/originaux
+          for f in site/api/report/*/*.pdf site/api/report/*/*.docx; do
+            [ -f "$f" ] || continue
+            d=$(basename "$(dirname "$f")"); n=$(basename "$f"); cible="outils/originaux/$d-$n"
+            [ -f "$cible" ] || cp "$f" "$cible"
+          done
+          git add etat.json outils/originaux
+          if ! git diff --cached --quiet; then
             git config user.name "Jarvis"
             git config user.email "mail.jarvis.assistant@gmail.com"
-            git add etat.json && git commit -m "État publié : $(date -u +%F)" && git push
+            git commit -m "État publié : $(date -u +%F)" && git push
           fi
+      - name: Copie de secours de l'archive (7 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ github.run_id }}
+          path: site/api/bootstrap.json
+          retention-days: 7
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
