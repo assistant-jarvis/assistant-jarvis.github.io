@@ -50,7 +50,7 @@ async function save(path,file,{binary=false}={}){const r=await get(path);if(!r.o
 const done=[];
 done.push(await save('/','index.html'));
 for(const p of ['bootstrap','reports','qa-status'])done.push(await save('/api/'+p,'api/'+p+'.json'));
-for(const p of ['favicon.svg','manifest.webmanifest'])done.push(await save('/'+p,p));
+for(const p of ['favicon.svg','manifest.webmanifest','apple-touch-icon.png','icon-192.png','icon-512.png'])done.push(await save('/'+p,p));
 const adaptateur=await readFile(new URL('./pages-adapter.js',import.meta.url),'utf8');
 const page=(await readFile(out+'/index.html','utf8'));
 if(!page.includes('<head>'))throw Error('En-tête HTML introuvable');
