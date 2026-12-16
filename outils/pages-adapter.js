@@ -20,7 +20,7 @@
   const appliquerSante=async d=>{try{const r=await native('/api/sources-sante.json',{cache:'no-cache'});if(!r.ok)return d;const s=await r.json();if(!s||!Array.isArray(s.flux)||!s.flux.length)return d;d.sources=s.flux.map((x,i)=>({id:'flux-'+i,name:x.nom,url:x.url,zones:[x.zone],type:'Flux éditeur',active:!/mort|panne/.test(x.statut),sante:x}));d.sourcesSante={at:s.at,jour:s.jour,total:s.total,compte:s.compte||{}};}catch(_){}return d;};
   const reponse=(obj,status=200)=>Promise.resolve(new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json; charset=utf-8'}}));
   const lireSession=()=>{try{const s=JSON.parse(localStorage.getItem(STOCKAGE)||'null');return s&&/^[a-f0-9]{32}$/.test(s.id)&&/^[a-f0-9]{64}$/.test(s.cle)&&s.exp>Date.now()?s:null;}catch(_){return null;}};
-  const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);}catch(_){}};
+  const oublierSession=()=>{try{localStorage.removeItem(STOCKAGE);Object.keys(sessionStorage).filter(k=>k.startsWith('jarvis-modules-')).forEach(k=>sessionStorage.removeItem(k));}catch(_){}};
   const google=async body=>{const r=await native(GAS,{method:'POST',headers:{'content-type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});let d;try{d=await r.json();}catch(_){throw Error('Google Jarvis ne répond pas correctement.');}if(!d.ok)throw Error(d.error||'Refus de Google Jarvis.');return d;};
 
   function message(texte,duree=8000){
@@ -122,6 +122,16 @@
     if(place){b.style.cssText='';b.className='btn';b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · déconnexion':'Connexion';place.appendChild(b);}else document.body.appendChild(b);
     if(s&&s.role!=='invite'){const r=document.createElement('button');r.type='button';r.textContent='Réglages';r.onclick=fenetreReglages;if(place){r.className='btn';place.appendChild(r);}else{r.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');document.body.appendChild(r);}}
   });
+
+  // Modules privés (16 déc. 2026) : Google ne les livre qu'aux sessions des comptes autorisés ; le site public n'en contient rien.
+  // Copie gardée pour la durée de l'onglet du navigateur (sessionStorage), liée à la session : une déconnexion l'efface.
+  async function chargerModulesPrives(){
+    const s=lireSession();if(!s||window.__jarvisModules)return;window.__jarvisModules=true;
+    const cle='jarvis-modules-'+s.id;let d=null;try{d=JSON.parse(sessionStorage.getItem(cle)||'null');}catch(_){}
+    for(let i=0;!d&&i<3;i++){try{d=await google(await signer(s,'module',{}));try{sessionStorage.setItem(cle,JSON.stringify(d));}catch(_){}}catch(e){if(!/traite déjà|répond pas/.test(e.message))return;await new Promise(r=>setTimeout(r,2500));}}
+    for(const m of (d&&d.modules)||[]){if(!m||typeof m.js!=='string'||typeof window.enregistrerModule!=='function')continue;const sc=document.createElement('script');sc.textContent=m.js;document.body.appendChild(sc);}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',chargerModulesPrives);else chargerModulesPrives();
 
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
   let moteur=null,archive=null;
