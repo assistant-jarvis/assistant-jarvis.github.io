@@ -45,6 +45,7 @@ jobs:
         run: |
           JARVIS_ORIGINAUX=outils/originaux JARVIS_MOTEUR=./moteur/index.js node outils/export-pages.mjs archive.json site ajouts.json | tee rapport.json
           mkdir -p site/api/factbook && cp outils/factbook/*.json site/api/factbook/ && echo "Factbook : $(ls site/api/factbook | wc -l) fichiers"
+          mkdir -p site/d && if ls outils/d/*.bin >/dev/null 2>&1; then cp outils/d/*.bin site/d/; fi
       - name: Récupérer la qualification Jarvis (Google)
         run: |
           if curl -fsSL --retry 2 --max-time 120 -o site/api/qualification.json "$JARVIS_QUALIF"; then
