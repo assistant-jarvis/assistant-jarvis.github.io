@@ -58,7 +58,7 @@
     const champ='padding:9px 10px;border-radius:8px;border:1px solid #3b5368;background:#14212c;color:#e8eef4;font:15px system-ui,sans-serif';
     const titre=el('strong',{},'Se connecter à Jarvis');titre.style.fontSize='16px';
     const lId=el('label',{},'Identifiant'),iId=el('input',{name:'username',autocomplete:'username',required:true,maxLength:40,autocapitalize:'none',spellcheck:false});iId.style.cssText=champ;
-    const lCode=el('label',{},'Code d’accès'),iCode=el('input',{name:'password',type:'password',autocomplete:'current-password',required:true,maxLength:40,placeholder:'XXXX-XXXX-XXXX-XXXX'});iCode.style.cssText=champ;
+    const lCode=el('label',{},'Mot de passe (ou code d’accès reçu)'),iCode=el('input',{name:'password',type:'password',autocomplete:'current-password',required:true,maxLength:64});iCode.style.cssText=champ;
     const erreur=el('div',{role:'alert'});erreur.style.cssText='color:#ffb4a8;min-height:1em';
     const ok=el('button',{type:'submit'},'Se connecter');ok.style.cssText='padding:9px;border-radius:8px;border:0;background:#3f7cac;color:white;font:600 14px system-ui,sans-serif;cursor:pointer';
     const lien=el('button',{type:'button'},'Propriétaire : recevoir un lien par courriel');lien.style.cssText='background:none;border:0;color:#9fc3e3;text-decoration:underline;cursor:pointer;font:13px system-ui,sans-serif;padding:0;justify-self:start';
@@ -101,6 +101,29 @@
     boite.onsubmit=e=>{e.preventDefault();if(champ.value.trim())envoyer({nom:'cle-claude',valeur:champ.value.trim()});};
     retirer.onclick=()=>envoyer({nom:'cle-claude',supprimer:true});
   }
+  // 2 quater. Mot de passe choisi par l'invité (16 déc. 2026) : envoyé signé à Google, qui n'en garde qu'une empreinte.
+  // Le navigateur ou le trousseau du téléphone peuvent ensuite le proposer (champ « nouveau mot de passe »).
+  function fenetreMotDePasse(){
+    const s=lireSession();if(!s||s.role!=='invite'||document.getElementById('jarvis-mdp'))return;
+    const fond=document.createElement('div');fond.id='jarvis-mdp';fond.setAttribute('role','dialog');fond.setAttribute('aria-modal','true');fond.setAttribute('aria-label','Choisir mon mot de passe');
+    fond.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(5,10,15,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+    const boite=document.createElement('form');boite.style.cssText='width:min(380px,100%);background:#0f1b26;color:#e8eef4;border:1px solid #3b5368;border-radius:12px;padding:20px;font:14px/1.45 system-ui,sans-serif;display:grid;gap:10px';
+    const el=(tag,props={},texte)=>{const x=document.createElement(tag);Object.assign(x,props);if(texte)x.textContent=texte;return x;};
+    const champ='padding:9px 10px;border-radius:8px;border:1px solid #3b5368;background:#14212c;color:#e8eef4;font:15px system-ui,sans-serif';
+    const titre=el('strong',{},'Choisir mon mot de passe');titre.style.fontSize='16px';
+    const aide=el('p',{},'8 caractères au moins. Il remplacera le code pour vous connecter ; le code reçu reste valable en secours.');aide.style.cssText='margin:0;color:#b8c7d4;font-size:13px';
+    const nomUtil=el('input',{name:'username',autocomplete:'username',value:s.compte||'',hidden:true});
+    const i1=el('input',{name:'new-password',type:'password',autocomplete:'new-password',required:true,minLength:8,maxLength:64,placeholder:'Nouveau mot de passe'}),i2=el('input',{type:'password',autocomplete:'new-password',required:true,minLength:8,maxLength:64,placeholder:'Confirmer'});i1.style.cssText=i2.style.cssText=champ;
+    const etat=el('div',{role:'status'});etat.style.cssText='min-height:1em;color:#cfe8d0';
+    const ok=el('button',{type:'submit'},'Enregistrer');ok.style.cssText='padding:9px;border-radius:8px;border:0;background:#3f7cac;color:white;font:600 14px system-ui,sans-serif;cursor:pointer';
+    const fermer=el('button',{type:'button'},'Fermer');fermer.style.cssText='background:none;border:1px solid #3b5368;color:#cfd9e3;border-radius:8px;padding:7px;cursor:pointer';
+    boite.append(titre,aide,nomUtil,i1,i2,etat,ok,fermer);fond.append(boite);document.body.append(fond);i1.focus();
+    const quitter=()=>{i1.value=i2.value='';fond.remove();};fermer.onclick=quitter;fond.addEventListener('keydown',e=>{if(e.key==='Escape')quitter();});
+    boite.onsubmit=async e=>{e.preventDefault();etat.style.color='#ffb4a8';if(i1.value!==i2.value){etat.textContent='Les deux saisies diffèrent.';return;}
+      etat.style.color='#cfe8d0';etat.textContent='Enregistrement…';ok.disabled=true;
+      try{const d=await google(await signer(s,'compte-mdp',{nouveau:i1.value}));etat.textContent=d.message||'Enregistré.';i2.value='';}
+      catch(x){etat.style.color='#ffb4a8';etat.textContent=x.message;}finally{ok.disabled=false;}};
+  }
   async function seDeconnecter(){
     const s=lireSession();oublierSession();
     if(s){try{const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s.cle),{name:'HMAC',hash:'SHA-256'},false,['sign']);const sig=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('fin\n'+s.id)))].map(v=>v.toString(16).padStart(2,'0')).join('');await google({action:'connexion-fin',session:s.id,preuve:sig});}catch(_){}}
@@ -120,6 +143,7 @@
     b.onclick=()=>s?seDeconnecter():fenetreConnexion();
     const place=document.getElementById('compte-slot');
     if(place){b.style.cssText='';b.className='btn';b.textContent=s?(s.role==='invite'?(s.nom||'Invité'):'Propriétaire')+' · déconnexion':'Connexion';place.appendChild(b);}else document.body.appendChild(b);
+    if(s&&s.role==='invite'){const m=document.createElement('button');m.type='button';m.textContent='Mot de passe';m.onclick=fenetreMotDePasse;if(place){m.className='btn';place.appendChild(m);}else{m.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');document.body.appendChild(m);}}
     if(s&&s.role!=='invite'){const r=document.createElement('button');r.type='button';r.textContent='Réglages';r.onclick=fenetreReglages;if(place){r.className='btn';place.appendChild(r);}else{r.style.cssText=b.style.cssText.replace('right:14px','right:'+(b.offsetWidth+24)+'px');document.body.appendChild(r);}}
   });
 
@@ -131,6 +155,8 @@
     for(let i=0;!d&&i<3;i++){try{d=await google(await signer(s,'module',{}));try{sessionStorage.setItem(cle,JSON.stringify(d));}catch(_){}}catch(e){if(!/traite déjà|répond pas/.test(e.message))return;await new Promise(r=>setTimeout(r,2500));}}
     for(const m of (d&&d.modules)||[]){if(!m||typeof m.js!=='string'||typeof window.enregistrerModule!=='function')continue;const sc=document.createElement('script');sc.textContent=m.js;document.body.appendChild(sc);}
   }
+  // Appel signé générique pour les modules privés (carnet partagé, etc.) : sans session valide, Google refuse.
+  window.jarvisAppelPrive=async(action,payload)=>{const s=lireSession();if(!s)throw Error('Non connecté');return google(await signer(s,action,payload));};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',chargerModulesPrives);else chargerModulesPrives();
 
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
