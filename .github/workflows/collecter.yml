@@ -1,0 +1,40 @@
+name: Collecter
+# Collecte complémentaire de Jarvis toutes les 3 heures.
+# La liste des sources est chiffrée ; la clé est donnée par Google à ce seul workflow, identifié par un jeton GitHub (OIDC).
+# Aucun secret n'est stocké ici et le journal n'affiche que des nombres.
+on:
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: collecte
+  cancel-in-progress: false
+jobs:
+  collecter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Adresses déjà vues
+        uses: actions/cache/restore@v4
+        with:
+          path: .collecte
+          key: collecte-vus-${{ github.run_id }}
+          restore-keys: collecte-vus-
+      - name: Collecter et remettre à Jarvis
+        run: node outils/collecte/collecter.mjs
+        env:
+          JARVIS_PASSERELLE: https://script.google.com/macros/s/AKfycbxb9XF3dPBB28E-mU3kHOplPy0MNMB_keeNxJQuCRDWt30AfLh-rqMIPhOybh9Va6Cv/exec
+          JARVIS_ETAT: .collecte/vus.json
+      - name: Conserver les adresses vues
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .collecte
+          key: collecte-vus-${{ github.run_id }}
