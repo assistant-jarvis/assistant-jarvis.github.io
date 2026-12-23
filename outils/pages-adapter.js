@@ -10,6 +10,19 @@
   const urlCle=u=>String(u||'').replace(/#.*$/,'').replace(/\/$/,'');
   let qualifs=null;
   const chargerQualifs=()=>qualifs||(qualifs=native('/api/qualification.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{const m=new Map();for(const q of (d&&d.items)||[])if(q&&q.url)m.set(urlCle(q.url),q);return m;}).catch(()=>new Map()));
+  // Archive en deux temps (23 déc. 2026) : les trois derniers jours d'abord, le reste ensuite par tranches ; l'événement
+  // « jarvis-archive » prévient l'application quand tout est là. Tout article déjà vu reste gardé, même si la tranche récente avance.
+  const connus=new Map();let suite=null,complet=false;
+  const retenir=l=>{for(const e of l||[])if(e&&e.id)connus.set(e.id,e);};
+  const parDate=l=>l.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+  const chargerSuite=liste=>suite||(suite=(async()=>{const reste=liste.slice(),ratees=[];
+    await Promise.all([0,1,2].map(async()=>{while(reste.length){const m=reste.shift();let fait=false;for(let i=0;i<3&&!fait;i++){try{const r=await native('/api/morceaux/'+m.f+'.json',{cache:'no-cache'});if(!r.ok)throw Error('HTTP '+r.status);const d=await enrichir({corpus:await r.json(),editions:[]});retenir(d.corpus.filter(e=>!connus.has(e.id)));fait=true;}catch(_){await new Promise(f=>setTimeout(f,1500*(i+1)));}}if(!fait)ratees.push(m);}}));
+    if(ratees.length){suite=null;throw Error('Archives anciennes incomplètes');}
+    complet=true;const tout=parDate([...connus.values()]);window.jarvisArchiveTout=tout;dispatchEvent(new CustomEvent('jarvis-archive',{detail:tout}));return tout;})());
+  const chargerBase=async signal=>{chargerQualifs();let r=await native('/api/recent.json',{signal,cache:'no-cache'});if(!r.ok)r=await native('/api/bootstrap.json',{signal,cache:'no-cache'});if(!r.ok)throw Error('Archive indisponible (HTTP '+r.status+')');
+    const d=await enrichir(await r.json());const m=d.morceaux||[];delete d.morceaux;retenir(d.corpus);
+    if(!m.length)complet=true;if(complet)d.corpus=parDate([...connus.values()]);else{d.partiel=true;chargerSuite(m).catch(()=>{});}
+    d.__suite=m;return d;};
   const LANGUES={ar:'de l’arabe',ru:'du russe',uk:'de l’ukrainien',id:'de l’indonésien',et:'de l’estonien',pt:'du portugais',ja:'du japonais',zh:'du chinois',tr:'du turc',es:'de l’espagnol',de:'de l’allemand',it:'de l’italien',fa:'du persan',ko:'du coréen',pl:'du polonais',nl:'du néerlandais'};
   const traduitDe=l=>'traduit '+(LANGUES[l]||'('+l+')');
   const enrichir=async d=>{const m=await chargerQualifs();if(!m.size)return d;
@@ -151,7 +164,7 @@
   // Copie gardée pour la durée de l'onglet du navigateur (sessionStorage), liée à la session : une déconnexion l'efface.
   async function chargerModulesPrives(){
     const s=lireSession();if(!s||window.__jarvisModules)return;window.__jarvisModules=true;
-    const cle='jarvis-modules-'+s.id;let d=null;try{d=JSON.parse(sessionStorage.getItem(cle)||'null');}catch(_){}
+    const cle='jarvis-modules-1223-'+s.id;let d=null;try{d=JSON.parse(sessionStorage.getItem(cle)||'null');}catch(_){}
     for(let i=0;!d&&i<3;i++){try{d=await google(await signer(s,'module',{}));try{sessionStorage.setItem(cle,JSON.stringify(d));}catch(_){}}catch(e){if(!/traite déjà|répond pas/.test(e.message))return;await new Promise(r=>setTimeout(r,2500));}}
     for(const m of (d&&d.modules)||[]){if(!m||typeof m.js!=='string'||typeof window.enregistrerModule!=='function')continue;const sc=document.createElement('script');sc.textContent=m.js;document.body.appendChild(sc);}
   }
@@ -162,7 +175,7 @@
   // 3. Moteur de questions exécuté dans le navigateur du propriétaire ; Google vérifie la signature de session.
   let moteur=null,archive=null;
   const chargerMoteur=()=>moteur||(moteur=import('/proprietaire.js').then(m=>m.default));
-  const chargerArchive=()=>archive||(archive=native('/api/bootstrap.json',{cache:'no-cache'}).then(r=>r.json()).then(enrichir));
+  const chargerArchive=()=>archive||(archive=(async()=>{const d=await chargerBase(),m=d.__suite;delete d.__suite;if(d.partiel){d.corpus=(await chargerSuite(m)).slice();delete d.partiel;}return d;})().catch(e=>{archive=null;throw e;}));
   const memoire=new Map();
   const BUCKET={async get(k){return memoire.has(k)?{etag:'m',text:async()=>memoire.get(k),json:async()=>JSON.parse(memoire.get(k))}:null},async head(k){return this.get(k)},async put(k,v){memoire.set(k,String(v));return {etag:'m'}},async list({prefix}){return {objects:[...memoire.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}},async delete(k){memoire.delete(k)}};
   async function poserQuestion(corps){
@@ -184,8 +197,8 @@
     if(u.origin!==location.origin||!u.pathname.startsWith('/api/'))return native(input,init);
     const method=String(init.method||(input&&input.method)||'GET').toUpperCase();
     if(method==='GET'&&u.pathname==='/api/qa-status'&&lireSession())return reponse({available:true,mode:'cloud',owner:true});
-    if(method==='GET'&&u.pathname==='/api/bootstrap')return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'}).then(async r=>{
-      if(!r.ok)return r;const d=await appliquerSante(await enrichir(await r.json()));d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
+    if(method==='GET'&&u.pathname==='/api/bootstrap')return chargerBase(init.signal).then(async base=>{
+      delete base.__suite;const d=await appliquerSante(base);d.replication=null;d.viewer={...(d.viewer||{}),owner:!!lireSession()};
       return new Response(JSON.stringify(d),{status:200,headers:{'content-type':'application/json; charset=utf-8'}});});
     if(method==='GET'&&STATIC[u.pathname])return native(STATIC[u.pathname],{signal:init.signal,cache:'no-cache'});
     const rapport=u.pathname.match(/^\/api\/report\/(\d{4}-\d{2}-\d{2})\/(pdf|docx)$/);

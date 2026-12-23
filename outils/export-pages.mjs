@@ -76,4 +76,15 @@ let ok=0,missing=[];
 for(const r of list){try{await save('/api/report/'+r.date+'/'+r.format,'api/report/'+r.date+'/'+r.format+'.'+r.format,{binary:true});ok++;}catch(e){missing.push(r.date+'/'+r.format+' '+e.message);}}
 await writeFile(out+'/.nojekyll','');
 const b=JSON.parse(await readFile(out+'/api/bootstrap.json','utf8'));
+// 23 décembre 2026 : l'archive complète dépasse 25 Mo. Le site ouvre avec les trois derniers jours (recent.json), puis charge le reste
+// par tranches de cinq jours (morceaux/). bootstrap.json reste la base complète relue par la publication suivante.
+{
+  const dernier=b.corpus.reduce((m,e)=>e.date>m?e.date:m,''),seuil=new Date(Date.parse(dernier+'T12:00:00Z')-2*864e5).toISOString().slice(0,10);
+  const recents=b.corpus.filter(e=>!(e.date<seuil)),tranches=new Map();
+  for(const e of b.corpus)if(e.date<seuil){const k=e.date.slice(0,7)+'-'+Math.min(6,Math.ceil(Number(e.date.slice(8))/5));if(!tranches.has(k))tranches.set(k,[]);tranches.get(k).push(e);}
+  if(recents.length+[...tranches.values()].reduce((s,l)=>s+l.length,0)!==b.corpus.length)throw Error('Découpage de l’archive incomplet');
+  await mkdir(out+'/api/morceaux',{recursive:true});const morceaux=[];
+  for(const [k,l] of [...tranches].sort((x,y)=>y[0].localeCompare(x[0]))){await writeFile(out+'/api/morceaux/'+k+'.json',JSON.stringify(l));morceaux.push({f:k,n:l.length});}
+  await writeFile(out+'/api/recent.json',JSON.stringify({...b,corpus:recents,morceaux}));
+}
 console.log(JSON.stringify({originauxDepot:originaux,ajoutsGoogle:ajouts,files:done,originaux:ok,manquants:missing.slice(0,5),corpus:b.corpus?.length,editions:b.editions?.length,derniereEdition:b.editions?.[0]?.date,viewer:b.viewer},null,1));
