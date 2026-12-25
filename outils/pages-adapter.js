@@ -47,7 +47,7 @@
   function traiterLien(){
     const lien=location.hash.match(/^#proprietaire=([a-f0-9]{64})$/);
     if(!lien)return;
-    history.replaceState(null,'',location.pathname+'#synthesis');
+    history.replaceState(null,'',location.pathname+'#situation');
     google({action:'connexion-valider',jeton:lien[1]})
       .then(d=>{localStorage.setItem(STOCKAGE,JSON.stringify(d.session));sessionStorage.setItem('jarvis-bienvenue','1');location.reload();})
       .catch(e=>message('Connexion impossible : '+e.message,12000));
